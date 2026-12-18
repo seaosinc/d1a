@@ -213,6 +213,11 @@ r = client.chat.completions.create(model="d1a-chat", messages=[{"role": "user", 
   elsewhere that looks like a call, in the answer or inside a call's own argument, is never returned as a tool call.
 - **A tool call cut off by `max_tokens`** is dropped: the answer keeps the text before it, with no tool call and
   `finish_reason` `"length"`, so retry with a larger `max_tokens`.
+- **Thinking stays out of the answer.** Gemma 4 sometimes writes its thought channel (`<|channel>thought ... <channel|>`)
+  even though thinking is off (seen on a 16k-token agent prompt with tools). That text is returned as `reasoning_content`, never as
+  `content`. A stream sends it as one `reasoning_content` chunk at the end, before any tool calls. A tool call written
+  inside the thinking is not a call. Sending `reasoning_content` back with an assistant turn is fine: the chat template
+  reads it.
 - **mem0:** set the OpenAI LLM and embedder base URL to the server. Measured with D1A-E2B-it: facts extracted, graph relations
   stored, search finds them; an add takes about 11 s on an M1 Max. Its graph search on questions finds no entities: the 2B
   model answers the question instead of calling the extraction tool, as it did under LM Studio.
@@ -323,6 +328,12 @@ everything but small ones (greetings, simple facts, short rewrites). Then:
   capacity.
 - When D1A answers in the large model's place, a `max_tokens` past D1A's own limit (8192) is cut to it, so D1A answers
   rather than refusing the request.
+- A target served without tool calling (a vLLM server started without `--enable-auto-tool-choice`, which answers HTTP 400
+  to any request carrying `tools`) takes `"tools": false` in its `target`. A chat with `tools` (an agent's turn) is then
+  answered by D1A with no tier pass run, as a chat the large model could not take: `x-d1a-route: none`, a `max_tokens`
+  past 8192 cut to it, D1A's own context limit in force (a longer prompt gets 400 `context_length_exceeded`). Chats
+  without `tools` still go to the target. The default, `true`, forwards chats with `tools` too, and `GET /v1/models`
+  shows `"tools": false` on the route when it is set.
 - `timeout_s` bounds each read from the target, not the whole answer. An unstreamed answer sends nothing until it is
   done, so there it bounds the whole answer: the default for the large route is 900 s (the review route's stays 300 s),
   enough for about 4,500 tokens at 5 tokens a second.
